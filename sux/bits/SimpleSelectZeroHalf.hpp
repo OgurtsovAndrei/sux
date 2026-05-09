@@ -67,8 +67,11 @@ template <util::AllocType AT = util::AllocType::MALLOC> class SimpleSelectZeroHa
 
 	const uint64_t *bits;
 	util::Vector<int64_t, AT> inventory;
+	util::Vector<uint64_t, AT> spatial_inventory;
 
 	uint64_t num_words, inventory_size, num_zeros;
+	static const int log2_spatial_step = 10; // every 1024 bits
+	static const int spatial_step = 1 << log2_spatial_step;
 
   public:
 	SimpleSelectZeroHalf() {}
@@ -84,7 +87,13 @@ template <util::AllocType AT = util::AllocType::MALLOC> class SimpleSelectZeroHa
 
 		// Init rank/select structure
 		uint64_t c = 0;
-		for (uint64_t i = 0; i < num_words; i++) c += __builtin_popcountll(~bits[i]);
+		spatial_inventory.size((num_bits >> log2_spatial_step) + 1);
+		for (uint64_t i = 0; i < num_words; i++) {
+			if ((i * 64 % spatial_step) == 0) {
+				spatial_inventory[(i * 64) >> log2_spatial_step] = c;
+			}
+			c += __builtin_popcountll(~bits[i]);
+		}
 		num_zeros = c;
 
 		if (num_bits % 64 != 0) c -= 64 - num_bits % 64;
@@ -201,14 +210,40 @@ template <util::AllocType AT = util::AllocType::MALLOC> class SimpleSelectZeroHa
 
 		if (residual == 0) return start;
 
+		// SPATIAL ACCELERATION: If there's a large gap of ones (0s in inverted words),
+		// use binary search on spatial_inventory to jump close to the target zero.
+		uint64_t l_block = start >> log2_spatial_step;
+		uint64_t r_block = spatial_inventory.size();
+		
+		if (r_block - l_block > 2) {
+			uint64_t low = l_block, high = r_block;
+			while (low < high) {
+				uint64_t mid = low + (high - low) / 2;
+				if (spatial_inventory[mid] <= rank) low = mid + 1;
+				else high = mid;
+			}
+			uint64_t block_idx = low - 1;
+			uint64_t new_start = block_idx << log2_spatial_step;
+			if (new_start > start) {
+				start = new_start;
+				residual = rank - spatial_inventory[block_idx];
+			}
+		}
+
 		uint64_t word_index = start / 64;
-		uint64_t word = ~bits[word_index] & -1ULL << start % 64;
+		uint64_t word = ~bits[word_index] & -1ULL << (start % 64);
+		// If we jumped to a new word boundary, don't mask the beginning
+		if (start % 64 == 0) {
+			word = ~bits[word_index];
+		}
 
 		for (;;) {
-			const int bit_count = __builtin_popcountll(word);
-			if (residual < bit_count) break;
+			if (word != 0) {
+				const int bit_count = __builtin_popcountll(word);
+				if (residual < bit_count) break;
+				residual -= bit_count;
+			}
 			word = ~bits[++word_index];
-			residual -= bit_count;
 		}
 
 		return word_index * 64 + select64(word, residual);

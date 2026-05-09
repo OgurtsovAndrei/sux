@@ -194,46 +194,47 @@ public:
         if (k_shiftr_l != 0)
             pos_lo = selectz_upper.selectZero(k_shiftr_l - 1) + 1;
 
-        size_t pos;
-        size_t rank;
+        int64_t pos;
+        int64_t rank;
         auto count = pos_hi - pos_lo;
 
         if (count < 8) {
-            pos = pos_hi;
-            rank = pos_hi - k_shiftr_l;
-            uint64_t rank_times_l = rank * l;
+            pos = (int64_t)pos_hi;
+            rank = (int64_t)(pos_hi - k_shiftr_l);
+            int64_t rank_times_l = rank * l;
             const uint64_t k_lower_bits = k & lower_l_bits_mask;
             do
             {
                 rank--;
                 rank_times_l -= l;
                 pos--;
-            } while (pos >= pos_lo && (upper_bits[pos / 64] & 1ULL << pos % 64) &&
+            } while (pos >= (int64_t)pos_lo && (upper_bits[pos / 64] & 1ULL << pos % 64) &&
                      get_bits(lower_bits, rank_times_l, l) >= k_lower_bits);
         } else {
-            auto rank_lo = pos_lo - k_shiftr_l;
-            auto rank_hi = pos_hi - k_shiftr_l;
+            int64_t r_lo = pos_lo - k_shiftr_l;
+            int64_t r_hi = pos_hi - k_shiftr_l;
             const uint64_t k_lower_bits = k & lower_l_bits_mask;
+            int64_t c = count;
 
-            while (count > 0)
+            while (c > 0)
             {
-                auto step = count / 2;
-                auto mid = rank_lo + step;
+                int64_t step = c / 2;
+                int64_t mid = r_lo + step;
                 if (get_bits(lower_bits, mid * l, l) < k_lower_bits)
                 {
-                    rank_lo = mid + 1;
-                    count -= step + 1;
+                    r_lo = mid + 1;
+                    c -= step + 1;
                 }
                 else
                 {
-                    count = step;
+                    c = step;
                 }
             }
-            --rank_lo;
-            pos = pos_hi - (rank_hi - rank_lo);
-            rank = rank_lo;
+            rank = r_lo - 1;
+            // pos is actually not needed for the return value, but let's keep it consistent
+            pos = -1; 
         }
-        return ++rank;
+        return (uint64_t)(rank + 1);
     }
 
     struct ElementPointer {
